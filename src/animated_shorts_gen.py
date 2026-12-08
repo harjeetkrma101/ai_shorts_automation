@@ -11,7 +11,6 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Literal
 
 from faster_whisper import WhisperModel
 from pydantic import BaseModel, Field
@@ -28,9 +27,9 @@ CODE_DIR = KIT_ROOT / "code"
 
 class NewCharacterSpec(BaseModel):
     id: str = Field(..., description="Lowercase identifier (e.g. 'astronaut', 'knight').")
-    hat: Literal["none", "fedora", "cloche", "cap", "boater"] = "none"
-    hairStyle: Literal["part", "bob", "bun", "slick", "kid", "wave"] = "part"
-    outfit: Literal["suit", "vest", "overalls", "dress", "kid"] = "suit"
+    hat: str = Field("none", description="One of: none, fedora, cloche, cap, boater")
+    hairStyle: str = Field("part", description="One of: part, bob, bun, slick, kid, wave")
+    outfit: str = Field("suit", description="One of: suit, vest, overalls, dress, kid")
     main: str = Field(..., description="Hex colour for primary outfit, e.g. '#2f6f73'.")
     second: str = Field(..., description="Hex colour for secondary/shirt, e.g. '#f2e3c0'.")
     accent: str = Field(..., description="Hex colour for tie/trim, e.g. '#d0532f'.")
@@ -41,24 +40,20 @@ class NewCharacterSpec(BaseModel):
 
 class BeatCharacter(BaseModel):
     who: str = Field(..., description="Character ID from built-in cast or new_characters.")
-    x: float = Field(..., description="World X position, typically between -2.5 and 2.5.")
-    z: float = Field(..., description="World Z position, typically between 1.2 and 2.4.")
-    act: Literal[
-        "idle", "walk", "talk", "push", "point", "cross", "flex", "shrug", "slump", "bounce", "cheer", "tired"
-    ] = "idle"
-    expr: Literal[
-        "neutral", "happy", "fake", "sad", "smirk", "worried", "surprised", "closed", "wink", "angry", "smug", "tired", "proud", "rage", "grin", "shock"
-    ] = "neutral"
+    x: float = Field(..., description="World X position, typically between -2.2 and 2.2.")
+    z: float = Field(..., description="World Z position, typically between 1.3 and 2.2.")
+    act: str = Field("idle", description="One of: idle, walk, talk, push, point, cross, flex, shrug, slump, bounce, cheer, tired")
+    expr: str = Field("neutral", description="One of: neutral, happy, fake, sad, smirk, worried, surprised, closed, wink, angry, smug, tired, proud, rage, grin, shock")
 
 
 class StoryBeat(BaseModel):
     shot_id: str = Field(..., description="Short alphanumeric shot ID (e.g. 'hook', 'stakes', 'mock', 'fail', 'turn', 'explain', 'sting').")
     narration: str = Field(..., description="Spoken narration for this beat.")
     camera_subject: str = Field(..., description="Character ID to frame (from cast or new_characters).")
-    shot_size: Literal["FS", "MS", "MCU", "CU"] = "MS"
+    shot_size: str = Field("MS", description="One of: FS, MS, MCU, CU")
     angle: int = Field(0, description="Camera yaw angle in degrees (-30 to 30).")
     elev: int = Field(6, description="Camera elevation angle in degrees (-15 to 25).")
-    characters: list[BeatCharacter] = Field(..., min_length=1, max_length=4)
+    characters: list[BeatCharacter]
 
 
 class AnimatedShortPlan(BaseModel):
@@ -75,7 +70,7 @@ class AnimatedShortPlan(BaseModel):
         description="Optional React Three Fiber <mesh> / <group> JSX elements for custom 3D toon props/background matching the story, using materials d.wall, d.accent, d.wood, d.ink.",
     )
     new_characters: list[NewCharacterSpec] = Field(default_factory=list)
-    beats: list[StoryBeat] = Field(..., min_length=6, max_length=10)
+    beats: list[StoryBeat]
 
 
 def _load_ref(rel_path: str) -> str:
@@ -114,6 +109,14 @@ Requirements:
     return generate_structured(prompt, AnimatedShortPlan, temperature=0.6)
 
 
+VALID_HATS = {"none", "fedora", "cloche", "cap", "boater"}
+VALID_HAIRS = {"part", "bob", "bun", "slick", "kid", "wave"}
+VALID_OUTFITS = {"suit", "vest", "overalls", "dress", "kid"}
+VALID_ACTS = {"idle", "walk", "talk", "push", "point", "cross", "flex", "shrug", "slump", "bounce", "cheer", "tired"}
+VALID_EXPRS = {"neutral", "happy", "fake", "sad", "smirk", "worried", "surprised", "closed", "wink", "angry", "smug", "tired", "proud", "rage", "grin", "shock"}
+VALID_SHOTS = {"FS", "MS", "MCU", "CU"}
+
+
 def _register_new_characters(new_chars: list[NewCharacterSpec]) -> None:
     """Append any new character definitions to charparts.ts and chars_full/charparts.ts."""
     if not new_chars:
@@ -128,9 +131,12 @@ def _register_new_characters(new_chars: list[NewCharacterSpec]) -> None:
             if not cid or f"'{cid}'" in text:
                 continue
             text = text.replace("export type Who =", f"export type Who = '{cid}' |")
+            hat = c.hat if c.hat in VALID_HATS else "none"
+            hair = c.hairStyle if c.hairStyle in VALID_HAIRS else "part"
+            outfit = c.outfit if c.outfit in VALID_OUTFITS else "suit"
             look_entry = (
                 f"  {cid}: {{main: '{c.main}', second: '{c.second}', accent: '{c.accent}', "
-                f"hat: '{c.hat}', hairStyle: '{c.hairStyle}', outfit: '{c.outfit}', "
+                f"hat: '{hat}', hairStyle: '{hair}', outfit: '{outfit}', "
                 f"glasses: {str(c.glasses).lower()}, mustache: {str(c.mustache).lower()}, scale: {c.scale}}},\n"
             )
             text = text.replace("export const LOOKS: Record<Who, Look> = {\n", f"export const LOOKS: Record<Who, Look> = {{\n{look_entry}")
@@ -262,11 +268,14 @@ export const SetAfter: React.FC<P> = () => null;
         sid = re.sub(r"[^a-zA-Z0-9_]", "", b.shot_id)
         pushes = []
         for ch in b.characters:
-            who = re.sub(r"[^a-z0-9_]", "", ch.who.lower())
-            pushes.append(f"P.push({{who: '{who}', p: [{ch.x}, 0, {ch.z}], act: '{ch.act}', expr: '{ch.expr}', gaze: 'cam'}});")
+            who = re.sub(r"[^a-z0-9_]", "", ch.who.lower()) or "youngman"
+            act = ch.act if ch.act in VALID_ACTS else "idle"
+            expr = ch.expr if ch.expr in VALID_EXPRS else "neutral"
+            pushes.append(f"P.push({{who: '{who}', p: [{ch.x}, 0, {ch.z}], act: '{act}', expr: '{expr}', gaze: 'cam'}});")
         cases.append(f"    case '{sid}': {' '.join(pushes)} break;")
-        subj = re.sub(r"[^a-z0-9_]", "", b.camera_subject.lower())
-        takes.append(f"  {{name: '{sid}', why: '{sid}', keys: [K(R.{sid}, '{subj}', '{b.shot_size}', {b.angle}, {b.elev}, 42, {{push: 1.05}})]}},")
+        subj = re.sub(r"[^a-z0-9_]", "", b.camera_subject.lower()) or "youngman"
+        shot_sz = b.shot_size if b.shot_size in VALID_SHOTS else "MS"
+        takes.append(f"  {{name: '{sid}', why: '{sid}', keys: [K(R.{sid}, '{subj}', '{shot_sz}', {b.angle}, {b.elev}, 42, {{push: 1.05}})]}},")
 
     (story_dir / "stage.ts").write_text(
         "import {TOTAL, shotAt} from '../../engine/core/clock';\n"
