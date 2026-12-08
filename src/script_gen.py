@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
-from google import genai
-from google.genai import types
 from pydantic import BaseModel, Field
 
+from src.gemini_client import generate_structured
 from src.history import load_history
 
 logger = logging.getLogger(__name__)
@@ -42,11 +40,6 @@ class VideoScript(BaseModel):
 
 def generate_script(selected_topic: dict[str, Any], history_path: Path) -> VideoScript:
     """Generate a scene-by-scene explainer script and Pexels queries via Gemini."""
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is required.")
-    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-
     history = load_history(history_path)
     recent_titles = [h.get("title", "") for h in history[-20:] if h.get("title")]
 
@@ -66,18 +59,7 @@ def generate_script(selected_topic: dict[str, Any], history_path: Path) -> Video
         "5. Title must be <= 70 characters and include #Shorts."
     )
 
-    client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=model_name,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=VideoScript,
-            temperature=0.6,
-        ),
-    )
-
-    script = VideoScript.model_validate_json(response.text)
+    script = generate_structured(prompt, VideoScript, temperature=0.6)
     logger.info(
         "Generated script '%s' with %d scenes.",
         script.title,

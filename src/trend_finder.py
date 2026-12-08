@@ -8,11 +8,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from google import genai
-from google.genai import types
 from googleapiclient.discovery import build
 from pydantic import BaseModel, Field
 
+from src.gemini_client import generate_structured
 from src.history import is_topic_covered, load_history
 
 logger = logging.getLogger(__name__)
@@ -242,11 +241,6 @@ def select_breakout_topic(history_path: Path) -> dict[str, Any]:
         if entry.get("topic") or entry.get("title")
     ]
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is required.")
-    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-
     prompt = (
         "You are an AI YouTube Shorts strategist.\n"
         "Select the SINGLE highest-potential breakout AI topic from the last 3 months "
@@ -259,17 +253,6 @@ def select_breakout_topic(history_path: Path) -> dict[str, Any]:
         "Include the matching source_video_ids and queries_used from the candidates."
     )
 
-    client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=model_name,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=SelectedTopic,
-            temperature=0.4,
-        ),
-    )
-
-    selected = SelectedTopic.model_validate_json(response.text)
+    selected = generate_structured(prompt, SelectedTopic, temperature=0.4)
     logger.info("Selected breakout topic: %s", selected.topic)
     return selected.model_dump()
