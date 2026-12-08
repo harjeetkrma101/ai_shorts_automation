@@ -1,4 +1,4 @@
-"""Shared LLM client helper using FreeLLMAPI's OpenAI-compatible unified gateway."""
+"""Shared LLM client with automatic failover across free cloud providers (Groq, Cerebras, OpenRouter, Gemini, FreeLLMAPI)."""
 
 from __future__ import annotations
 
@@ -26,60 +26,139 @@ def _extract_json_text(raw: str) -> str:
     return text
 
 
+def _build_provider_list() -> list[dict[str, str]]:
+    """Build ordered list of configured OpenAI-compatible LLM providers."""
+    providers: list[dict[str, str]] = []
+
+    freellm_key = os.getenv("FREELLMAPI_API_KEY", "").strip()
+    freellm_url = os.getenv("FREELLMAPI_BASE_URL", "").strip().rstrip("/")
+    if freellm_key and freellm_url:
+        providers.append(
+            {
+                "name": "freellmapi",
+                "url": f"{freellm_url}/chat/completions",
+                "key": freellm_key,
+                "model": os.getenv("FREELLMAPI_MODEL", "auto").strip() or "auto",
+            }
+        )
+
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if groq_key:
+        providers.append(
+            {
+                "name": "groq",
+                "url": "https://api.groq.com/openai/v1/chat/completions",
+                "key": groq_key,
+                "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip(),
+            }
+        )
+
+    cerebras_key = os.getenv("CEREBRAS_API_KEY", "").strip()
+    if cerebras_key:
+        providers.append(
+            {
+                "name": "cerebras",
+                "url": "https://api.cerebras.ai/v1/chat/completions",
+                "key": cerebras_key,
+                "model": os.getenv("CEREBRAS_MODEL", "llama-3.3-70b").strip(),
+            }
+        )
+
+    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if openrouter_key:
+        providers.append(
+            {
+                "name": "openrouter",
+                "url": "https://openrouter.ai/api/v1/chat/completions",
+                "key": openrouter_key,
+                "model": os.getenv("OPENROUTER_MODEL", "openrouter/free").strip(),
+            }
+        )
+
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        providers.append(
+            {
+                "name": "gemini",
+                "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                "key": gemini_key,
+                "model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
+            }
+        )
+
+    github_token = os.getenv("GITHUB_TOKEN", "").strip()
+    if github_token:
+        providers.append(
+            {
+                "name": "github-models",
+                "url": "https://models.github.ai/inference/chat/completions",
+                "key": github_token,
+                "model": os.getenv("GITHUB_MODEL", "openai/gpt-4o-mini").strip(),
+            }
+        )
+
+    return providers
+
+
 def generate_structured(
     prompt: str,
     schema: type[T],
     temperature: float = 0.5,
 ) -> T:
-    """Call FreeLLMAPI's /v1/chat/completions endpoint and validate structured JSON output."""
-    api_key = os.getenv("FREELLMAPI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("FREELLMAPI_API_KEY is required.")
+    """Call configured LLM providers with structured JSON output and automatic failover."""
+    providers = _build_provider_list()
+    if not providers:
+        raise RuntimeError(
+            "No LLM provider configured. Set at least one of: "
+            "GITHUB_TOKEN (automatic in GitHub Actions), GROQ_API_KEY, "
+            "CEREBRAS_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY, "
+            "or FREELLMAPI_API_KEY + FREELLMAPI_BASE_URL."
+        )
 
-    base_url = os.getenv("FREELLMAPI_BASE_URL", "http://localhost:3001/v1").strip().rstrip("/")
-    model = os.getenv("FREELLMAPI_MODEL", "auto").strip() or "auto"
     schema_json = json.dumps(schema.model_json_schema(), indent=2)
-
     system_msg = (
         "You must respond with ONLY valid JSON (no markdown, no explanation) "
         f"matching this JSON schema:\n{schema_json}"
     )
 
-    payload = {
-        "model": model,
-        "temperature": temperature,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": system_msg},
-            {"role": "user", "content": prompt},
-        ],
-    }
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-
     last_exc: Exception | None = None
-    for attempt in range(3):
-        try:
-            resp = requests.post(
-                f"{base_url}/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=60,
-            )
-            resp.raise_for_status()
-            content = resp.json()["choices"][0]["message"]["content"]
-            return schema.model_validate_json(_extract_json_text(content))
-        except Exception as exc:
-            last_exc = exc
-            logger.warning(
-                "FreeLLMAPI call failed (base_url=%s, model=%s, attempt=%d): %s",
-                base_url,
-                model,
-                attempt + 1,
-                exc,
-            )
-            time.sleep(2 ** (attempt + 1))
+    for provider in providers:
+        payload = {
+            "model": provider["model"],
+            "temperature": temperature,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": prompt},
+            ],
+        }
+        headers = {
+            "Authorization": f"Bearer {provider['key']}",
+            "Content-Type": "application/json",
+        }
 
-    raise RuntimeError(f"FreeLLMAPI failed after 3 attempts: {last_exc}") from last_exc
+        for attempt in range(2):
+            try:
+                resp = requests.post(
+                    provider["url"],
+                    headers=headers,
+                    json=payload,
+                    timeout=60,
+                )
+                resp.raise_for_status()
+                content = resp.json()["choices"][0]["message"]["content"]
+                result = schema.model_validate_json(_extract_json_text(content))
+                logger.info("LLM response succeeded via %s (%s).", provider["name"], provider["model"])
+                return result
+            except Exception as exc:
+                last_exc = exc
+                logger.warning(
+                    "Provider %s (%s) failed on attempt %d: %s",
+                    provider["name"],
+                    provider["model"],
+                    attempt + 1,
+                    exc,
+                )
+                time.sleep(2)
+
+    raise RuntimeError(f"All configured LLM providers failed: {last_exc}") from last_exc
