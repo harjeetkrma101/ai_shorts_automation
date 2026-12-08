@@ -130,7 +130,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 else:
                     parts.append(r"{\c&H0080726B&}" + safe)
 
-            line_text = " ".join(parts)
+            line_text = r"{\fad(70,40)}" + " ".join(parts)
             events.append(
                 f"Dialogue: 0,{_format_ass_time(w_start)},{_format_ass_time(event_end)},Default,,0,0,0,,{line_text}"
             )

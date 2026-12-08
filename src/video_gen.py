@@ -21,8 +21,10 @@ ACCENT_COLORS = {
     "cyan": (6, 182, 212),
     "violet": (139, 92, 246),
     "emerald": (16, 185, 129),
-    "coral": (249, 115, 22),
+    "coral": (229, 107, 80),
 }
+
+XFADE_TRANSITIONS = ["fade", "slideup", "smoothleft", "dissolve"]
 
 
 def _load_font(size: int, bold: bool = False, mono: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -142,15 +144,17 @@ def _render_scene_card(scene: Scene, accent_rgb: tuple[int, int, int], out_path:
         "stat_card": "IMPACT",
     }.get(card_type, "KEY STACK")
 
-    # Top-left pill badge inside card
+    # Top-left coral/accent highlight pill inside card (inspired by Reel 2's highlight bar)
+    pill_fill = (229, 107, 80, 235) if card_type == "hook_badge" else (r, g, b, 38)
+    pill_text_color = (255, 255, 255, 255) if card_type == "hook_badge" else (r, g, b, 255)
     draw.rounded_rectangle(
-        (card_x0 + 40, card_y0 + 36, card_x0 + 250, card_y0 + 82),
+        (card_x0 + 40, card_y0 + 36, card_x0 + 260, card_y0 + 82),
         radius=14,
-        fill=(r, g, b, 38),
-        outline=(r, g, b, 180),
+        fill=pill_fill,
+        outline=(229, 107, 80, 255) if card_type == "hook_badge" else (r, g, b, 180),
         width=2,
     )
-    draw.text((card_x0 + 62, card_y0 + 46), badge_label, font=font_tag, fill=(r, g, b, 255))
+    draw.text((card_x0 + 62, card_y0 + 46), badge_label, font=font_tag, fill=pill_text_color)
 
     # Card title
     next_y = _draw_wrapped_text(
@@ -207,7 +211,7 @@ def _render_scene_card(scene: Scene, accent_rgb: tuple[int, int, int], out_path:
             draw.text((card_x0 + 124, ly), line[:34], font=font_mono, fill=(226, 232, 240, 255))
 
     else:
-        # Clean glowing pill rows (hook_badge, feature_pills, stat_card)
+        # Clean glowing pill rows with numbered coral/accent badges
         for idx, item in enumerate(items):
             pill_y0 = next_y + idx * 108
             pill_y1 = pill_y0 + 82
@@ -220,7 +224,16 @@ def _render_scene_card(scene: Scene, accent_rgb: tuple[int, int, int], out_path:
                 outline=(71, 85, 105, 180),
                 width=2,
             )
-            draw.text((card_x0 + 68, pill_y0 + 22), f"›  {item[:30]}", font=font_item, fill=(248, 250, 252, 255))
+            # Numbered accent badge
+            draw.rounded_rectangle(
+                (card_x0 + 58, pill_y0 + 17, card_x0 + 106, pill_y1 - 17),
+                radius=12,
+                fill=(r, g, b, 48),
+                outline=(r, g, b, 200),
+                width=2,
+            )
+            draw.text((card_x0 + 73, pill_y0 + 25), str(idx + 1), font=font_tag, fill=(r, g, b, 255))
+            draw.text((card_x0 + 126, pill_y0 + 22), item[:28], font=font_item, fill=(248, 250, 252, 255))
 
     canvas.save(out_path, "PNG")
 
@@ -289,10 +302,10 @@ def _compose_scene_clip(
     out_clip: Path,
     duration: float,
 ) -> None:
-    """Composite background + animated UI card + persistent terminal into a 1080x1920 30fps clip."""
+    """Composite background + cubic ease-out UI card + persistent terminal into a 1080x1920 30fps clip."""
     filter_complex = (
         "[1:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1[card];"
-        "[0:v][card]overlay=x=0:y='max(0,36*(1-t/0.28))'[stage];"
+        "[0:v][card]overlay=x=0:y='40*pow(max(0,1-t/0.35),3)'[stage];"
         "[stage][2:v]overlay=x=0:y=0,fps=30,format=yuv420p[out]"
     )
     cmd = [
@@ -329,6 +342,8 @@ def _compose_scene_clip(
         "22",
         "-pix_fmt",
         "yuv420p",
+        "-video_track_timescale",
+        "30000",
         str(out_clip),
     ]
     subprocess.run(cmd, check=True, capture_output=True, text=True)
@@ -339,71 +354,73 @@ def assemble_video_from_clips(
     audio_result: AudioResult,
     output_path: Path,
     work_dir: Path,
+    transition_dur: float = 0.35,
 ) -> Path:
-    """Concatenate scene clips, mux audio, and burn in .ass captions via ffmpeg."""
-    concat_file = work_dir / "video_concat.txt"
-    concat_file.write_text(
-        "\n".join(f"file '{p.name}'" for p in clip_paths) + "\n",
-        encoding="utf-8",
-    )
-
-    silent_concat = work_dir / "silent_concat.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            concat_file.name,
-            "-c",
-            "copy",
-            silent_concat.name,
-        ],
-        cwd=work_dir,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
+    """Smoothly join scene clips with xfade transitions, mux audio, and burn in .ass captions."""
     output_path = output_path.resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            silent_concat.name,
-            "-i",
-            audio_result.narration_path.name,
-            "-vf",
-            f"ass={audio_result.ass_path.name}",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "medium",
-            "-crf",
-            "21",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-shortest",
-            "-movflags",
-            "+faststart",
-            str(output_path),
-        ],
-        cwd=work_dir,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    logger.info("Rendered final motion-graphics video to %s", output_path)
+    if len(clip_paths) == 1:
+        vf_chain = f"[0:v]ass={audio_result.ass_path.name}[vout]"
+        inputs = ["-i", clip_paths[0].name]
+        audio_idx = 1
+    else:
+        inputs = []
+        filter_parts: list[str] = []
+        for idx, clip in enumerate(clip_paths):
+            inputs.extend(["-i", clip.name])
+            filter_parts.append(f"[{idx}:v]settb=AVTB,fps=30[v{idx}];")
+
+        # Chain xfade transitions so each cut glides smoothly
+        prev_label = "v0"
+        cumulative_offset = 0.0
+        for idx in range(1, len(clip_paths)):
+            scene_dur = audio_result.scene_durations[idx - 1]
+            # Clamp transition if a scene is unusually short
+            tdur = min(transition_dur, max(0.15, scene_dur * 0.4))
+            cumulative_offset += scene_dur
+            trans_name = XFADE_TRANSITIONS[(idx - 1) % len(XFADE_TRANSITIONS)]
+            out_label = f"xf{idx}" if idx < len(clip_paths) - 1 else "xfall"
+            filter_parts.append(
+                f"[{prev_label}][v{idx}]xfade=transition={trans_name}:duration={tdur:.3f}:offset={cumulative_offset:.3f}[{out_label}];"
+            )
+            prev_label = out_label
+
+        filter_parts.append(f"[{prev_label}]ass={audio_result.ass_path.name}[vout]")
+        vf_chain = "".join(filter_parts)
+        audio_idx = len(clip_paths)
+
+    inputs.extend(["-i", audio_result.narration_path.name])
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        *inputs,
+        "-filter_complex",
+        vf_chain,
+        "-map",
+        "[vout]",
+        "-map",
+        f"{audio_idx}:a",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "21",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        str(output_path),
+    ]
+    subprocess.run(cmd, cwd=work_dir, check=True, capture_output=True, text=True)
+    logger.info("Rendered final motion-graphics video with xfade transitions to %s", output_path)
     return output_path
 
 
@@ -413,11 +430,12 @@ def build_video(
     output_path: Path,
     work_dir: Path,
 ) -> Path:
-    """Render dark-tech motion-graphics scenes with UI cards, terminal anchor, and captions."""
+    """Render dark-tech motion-graphics scenes with UI cards, terminal anchor, and smooth transitions."""
     work_dir.mkdir(parents=True, exist_ok=True)
     normalized_clips: list[Path] = []
     completed_cmds: list[str] = []
     total_scenes = len(script.scenes)
+    transition_dur = 0.35
 
     for idx, (scene, duration) in enumerate(
         zip(script.scenes, audio_result.scene_durations), start=1
@@ -440,9 +458,17 @@ def build_video(
             out_path=term_path,
         )
 
+        # Pad non-final clips by transition_dur so xfade overlap keeps exact audio sync
+        render_dur = duration + (transition_dur if idx < total_scenes else 0.0)
         logger.info("Scene %d/%d (%.2fs): compositing '%s'", idx, total_scenes, duration, scene.card_title)
-        _compose_scene_clip(bg_path, card_path, term_path, norm_clip, duration)
+        _compose_scene_clip(bg_path, card_path, term_path, norm_clip, render_dur)
         normalized_clips.append(norm_clip)
         completed_cmds.append(scene.terminal_cmd or f"step-{idx} --done")
 
-    return assemble_video_from_clips(normalized_clips, audio_result, output_path, work_dir)
+    return assemble_video_from_clips(
+        normalized_clips,
+        audio_result,
+        output_path,
+        work_dir,
+        transition_dur=transition_dur,
+    )
