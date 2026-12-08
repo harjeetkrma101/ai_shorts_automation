@@ -150,7 +150,16 @@ def _generate_audio_and_words(plan: AnimatedShortPlan, work_dir: Path, public_di
     """Synthesize narration with edge-tts, loudnorm to 48kHz voice.wav, and extract Whisper word timings."""
     raw_mp3 = work_dir / "raw_narration.mp3"
     full_text = " ".join(b.narration.strip() for b in plan.beats)
-    asyncio.run(_synthesize_scene(full_text, "en-US-ChristopherNeural", raw_mp3))
+    import edge_tts
+
+    async def _tts() -> None:
+        comm = edge_tts.Communicate(text=full_text, voice="en-US-ChristopherNeural", rate="+14%")
+        await comm.save(str(raw_mp3))
+
+    try:
+        asyncio.run(_tts())
+    except Exception:
+        asyncio.run(_synthesize_scene(full_text, "en-US-ChristopherNeural", raw_mp3))
 
     voice_wav = public_dir / "voice.wav"
     subprocess.run(
@@ -275,7 +284,10 @@ export const SetAfter: React.FC<P> = () => null;
         cases.append(f"    case '{sid}': {' '.join(pushes)} break;")
         subj = re.sub(r"[^a-z0-9_]", "", b.camera_subject.lower()) or "youngman"
         shot_sz = b.shot_size if b.shot_size in VALID_SHOTS else "MS"
-        takes.append(f"  {{name: '{sid}', why: '{sid}', keys: [K(R.{sid}, '{subj}', '{shot_sz}', {b.angle}, {b.elev}, 42, {{push: 1.05}})]}},")
+        angle = max(-25, min(25, b.angle))
+        min_elev = -8 if shot_sz in {"MCU", "CU"} else 2
+        elev = max(min_elev, min(22, b.elev))
+        takes.append(f"  {{name: '{sid}', why: '{sid}', keys: [K(R.{sid}, '{subj}', '{shot_sz}', {angle}, {elev}, 42, {{push: 1.05}})]}},")
 
     (story_dir / "stage.ts").write_text(
         "import {TOTAL, shotAt} from '../../engine/core/clock';\n"
