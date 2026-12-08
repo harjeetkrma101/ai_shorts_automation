@@ -51,7 +51,7 @@ class Scene(BaseModel):
 class VideoScript(BaseModel):
     """Complete structured script and YouTube metadata."""
 
-    title: str = Field(..., description="Catchy YouTube Shorts title under 70 chars with #Shorts.")
+    title: str = Field(..., description="Catchy YouTube title under 70 chars with NO hashtags.")
     description: str = Field(..., description="Concise YouTube description with relevant hashtags.")
     tags: list[str] = Field(..., description="5-10 relevant YouTube tags.")
     hook: str = Field(..., description="Opening 1-sentence hook (also spoken as Scene 1 or merged).")
@@ -80,7 +80,7 @@ def generate_script(selected_topic: dict[str, Any], history_path: Path) -> Video
         "   - card_items: 2-4 concise items (short pills, node steps, or 1-line code snippets).\n"
         "   - terminal_cmd: realistic 2-5 word CLI command for the bottom terminal (e.g. 'npx mcp-server@latest').\n"
         "   - accent: 'cyan', 'violet', 'emerald', or 'coral'.\n"
-        "5. Title must be <= 70 characters and include #Shorts."
+        "5. Title must be <= 70 characters, punchy, and human-readable with NO hashtags (do NOT include #Shorts in the title)."
     )
 
     script = generate_structured(prompt, VideoScript, temperature=0.6)
