@@ -283,11 +283,10 @@ export const SetAfter: React.FC<P> = () => null;
             pushes.append(f"P.push({{who: '{who}', p: [{ch.x}, 0, {ch.z}], act: '{act}', expr: '{expr}', gaze: 'cam'}});")
         cases.append(f"    case '{sid}': {' '.join(pushes)} break;")
         subj = re.sub(r"[^a-z0-9_]", "", b.camera_subject.lower()) or "youngman"
-        shot_sz = b.shot_size if b.shot_size in VALID_SHOTS else "MS"
-        angle = max(-25, min(25, b.angle))
-        min_elev = -8 if shot_sz in {"MCU", "CU"} else 2
-        elev = max(min_elev, min(22, b.elev))
-        takes.append(f"  {{name: '{sid}', why: '{sid}', keys: [K(R.{sid}, '{subj}', '{shot_sz}', {angle}, {elev}, 42, {{push: 1.05}})]}},")
+        shot_sz = b.shot_size if b.shot_size in {"FS", "MS", "MCU"} else "MS"
+        angle = max(-20, min(20, b.angle))
+        elev = max(2, min(20, b.elev))
+        takes.append(f"  {{name: '{sid}', why: '{sid}', keys: [K(R.{sid}, '{subj}', '{shot_sz}', {angle}, {elev}, 42, {{push: 1.03}})]}},")
 
     (story_dir / "stage.ts").write_text(
         "import {TOTAL, shotAt} from '../../engine/core/clock';\n"
@@ -373,10 +372,26 @@ def build_animated_short(topic_info: dict, output_path: Path) -> VideoScript:
         env["VIDEO"] = video_id
         env["REMOTION_LOOK"] = "full"
 
-        subprocess.run(
-            ["npx", "tsx", "--tsconfig", f"src/videos/{video_id}/tsconfig.json", "src/engine/check/gates.ts"],
-            cwd=CODE_DIR, env=env, check=True,
-        )
+        gates_cmd = ["npx", "tsx", "--tsconfig", f"src/videos/{video_id}/tsconfig.json", "src/engine/check/gates.ts"]
+        gates_res = subprocess.run(gates_cmd, cwd=CODE_DIR, env=env)
+        if gates_res.returncode != 0:
+            logger.warning("gates.ts failed; loosening camera takes to MS/FS (elev=6) and retrying...")
+            takes_path = story_dir / "takes.ts"
+            safe_takes = []
+            for b in plan.beats:
+                sid = re.sub(r"[^a-zA-Z0-9_]", "", b.shot_id)
+                subj = re.sub(r"[^a-z0-9_]", "", b.camera_subject.lower()) or "youngman"
+                safe_takes.append(f"  {{name: '{sid}', why: '{sid}', keys: [K(R.{sid}, '{subj}', 'MS', 0, 6, 44, {{push: 1.02}})]}},")
+            takes_path.write_text(
+                "import {K, type Take, type Kick, type Whip, type Flash, type Props} from '../../engine/camera/takes_api';\n"
+                "import {SHOT_REAL as R} from './timeline';\n"
+                "export const PROPS: Props = {};\n"
+                "export const TAKES: Take[] = [\n"
+                + "\n".join(safe_takes)
+                + "\n];\nexport const KICKS: Kick[] = [];\nexport const WHIPS: Whip[] = [];\nexport const FLASHES: Flash[] = [];\n",
+                encoding="utf-8",
+            )
+            subprocess.run(gates_cmd, cwd=CODE_DIR, env=env, check=True)
 
         out_abs = output_path.resolve()
         out_abs.parent.mkdir(parents=True, exist_ok=True)
