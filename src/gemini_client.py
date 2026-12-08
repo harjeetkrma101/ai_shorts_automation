@@ -123,19 +123,24 @@ def generate_structured(
 
     last_exc: Exception | None = None
     for provider in providers:
-        payload = {
+        payload: dict[str, object] = {
             "model": provider["model"],
             "temperature": temperature,
-            "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_msg},
                 {"role": "user", "content": prompt},
             ],
         }
+        if provider["name"] != "github-models":
+            payload["response_format"] = {"type": "json_object"}
+
         headers = {
             "Authorization": f"Bearer {provider['key']}",
             "Content-Type": "application/json",
         }
+        if provider["name"] == "github-models":
+            headers["Accept"] = "application/vnd.github+json"
+            headers["X-GitHub-Api-Version"] = "2022-11-28"
 
         for attempt in range(2):
             try:
@@ -146,7 +151,15 @@ def generate_structured(
                     timeout=60,
                 )
                 resp.raise_for_status()
-                content = resp.json()["choices"][0]["message"]["content"]
+                if not resp.text.strip():
+                    raise ValueError(f"Empty response body (HTTP {resp.status_code})")
+                try:
+                    data = resp.json()
+                except ValueError as json_err:
+                    raise ValueError(
+                        f"Non-JSON response (HTTP {resp.status_code}): {resp.text[:200]}"
+                    ) from json_err
+                content = data["choices"][0]["message"]["content"]
                 result = schema.model_validate_json(_extract_json_text(content))
                 logger.info("LLM response succeeded via %s (%s).", provider["name"], provider["model"])
                 return result
