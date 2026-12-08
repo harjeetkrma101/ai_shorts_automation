@@ -45,7 +45,7 @@ def generate_script(selected_topic: dict[str, Any], history_path: Path) -> Video
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is required.")
-    model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
     history = load_history(history_path)
     recent_titles = [h.get("title", "") for h in history[-20:] if h.get("title")]

@@ -245,7 +245,7 @@ def select_breakout_topic(history_path: Path) -> dict[str, Any]:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is required.")
-    model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
     prompt = (
         "You are an AI YouTube Shorts strategist.\n"
