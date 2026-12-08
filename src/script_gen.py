@@ -15,13 +15,33 @@ logger = logging.getLogger(__name__)
 
 
 class Scene(BaseModel):
-    """A single visual + narration beat in the Short."""
+    """A single motion-graphics + narration beat in the Short."""
 
     scene_number: int
     narration: str = Field(..., description="Spoken voiceover line for this scene.")
     pexels_query: str = Field(
-        ...,
-        description="2-4 word concrete visual search query for Pexels vertical stock video.",
+        default="",
+        description="Optional short keyword tag for logging/search.",
+    )
+    card_type: str = Field(
+        default="feature_pills",
+        description="One of: hook_badge, feature_pills, workflow_nodes, code_card, stat_card.",
+    )
+    card_title: str = Field(
+        default="AI Workflow",
+        description="Short 2-5 word title displayed on the center UI card.",
+    )
+    card_items: list[str] = Field(
+        default_factory=list,
+        description="2-4 short labels, pills, code lines, or workflow nodes for the UI card.",
+    )
+    terminal_cmd: str = Field(
+        default="ai-agent --run",
+        description="Short CLI command shown in the persistent bottom terminal.",
+    )
+    accent: str = Field(
+        default="cyan",
+        description="Accent glow color: cyan, violet, emerald, or coral.",
     )
     duration_hint_sec: float = Field(
         default=6.0, description="Target duration in seconds (between 4 and 10)."
@@ -51,11 +71,15 @@ def generate_script(selected_topic: dict[str, Any], history_path: Path) -> Video
         f"Why Trending: {selected_topic.get('why_trending')}\n"
         f"Recent Covered Titles (avoid repeating): {recent_titles}\n\n"
         "Requirements:\n"
-        "1. Create 5 to 7 scenes. Scene 1 MUST be the punchy hook.\n"
-        "2. Keep narration natural, conversational, and spoken aloud cleanly (no emojis, no markdown, no '[pause]').\n"
+        "1. Create 5 to 7 fast-paced scenes. Scene 1 MUST be a punchy hook (use card_type='hook_badge').\n"
+        "2. Keep narration natural, crisp, and spoken aloud cleanly (no emojis, no markdown, no '[pause]').\n"
         "3. Total spoken words should be roughly 105-140 words.\n"
-        "4. Each scene's pexels_query must be a simple 2-4 word visual phrase that returns real stock footage "
-        "(e.g., 'person coding laptop', 'glowing server room', 'robotic arm lab', 'smartphone screen dark').\n"
+        "4. For each scene, design a clean motion-graphics UI card:\n"
+        "   - card_type: 'hook_badge' (scene 1), 'feature_pills', 'workflow_nodes', 'code_card', or 'stat_card'.\n"
+        "   - card_title: 2-5 punchy words shown on the card header.\n"
+        "   - card_items: 2-4 concise items (short pills, node steps, or 1-line code snippets).\n"
+        "   - terminal_cmd: realistic 2-5 word CLI command for the bottom terminal (e.g. 'npx mcp-server@latest').\n"
+        "   - accent: 'cyan', 'violet', 'emerald', or 'coral'.\n"
         "5. Title must be <= 70 characters and include #Shorts."
     )
 

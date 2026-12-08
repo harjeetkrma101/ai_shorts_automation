@@ -1,141 +1,332 @@
-"""Fetch Pexels vertical clips and assemble 1080x1920 Short with burned-in ASS captions via ffmpeg."""
+"""Render dark-tech dot-grid motion-graphics scenes, persistent terminal anchor, and ASS captions via Pillow + ffmpeg."""
 
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
+import textwrap
 from pathlib import Path
-from typing import Any
 
-import requests
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from src.audio_gen import AudioResult
-from src.script_gen import VideoScript
+from src.script_gen import Scene, VideoScript
 
 logger = logging.getLogger(__name__)
 
-FALLBACK_QUERIES = [
-    "technology abstract",
-    "computer screen code",
-    "futuristic neon",
-]
+WIDTH = 1080
+HEIGHT = 1920
 
-SCENE_PALETTES = [
-    ("0x0b0f19", "0x1e1b4b", "0x0f172a", "0x164e63"),
-    ("0x090d16", "0x311042", "0x0f172a", "0x1d4ed8"),
-    ("0x0a0f1c", "0x064e3b", "0x111827", "0x0e7490"),
-    ("0x0f0a1e", "0x4c1d95", "0x0b1120", "0x2563eb"),
-]
+ACCENT_COLORS = {
+    "cyan": (6, 182, 212),
+    "violet": (139, 92, 246),
+    "emerald": (16, 185, 129),
+    "coral": (249, 115, 22),
+}
 
 
-def _pick_best_pexels_file(video_files: list[dict[str, Any]]) -> str | None:
-    """Select the best MP4 stream URL for 1080x1920 vertical rendering."""
-    mp4s = [f for f in video_files if f.get("file_type") == "video/mp4" and f.get("link")]
-    if not mp4s:
-        return None
+def _load_font(size: int, bold: bool = False, mono: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a crisp cross-platform TTF font with safe fallback."""
+    if mono:
+        candidates = [
+            "C:/Windows/Fonts/consolab.ttf" if bold else "C:/Windows/Fonts/consola.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+            if bold
+            else "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+        ]
+    else:
+        candidates = [
+            "C:/Windows/Fonts/arialbd.ttf" if bold else "C:/Windows/Fonts/arial.ttf",
+            "C:/Windows/Fonts/segoeuib.ttf" if bold else "C:/Windows/Fonts/segoeui.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+            if bold
+            else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ]
 
-    def _score(f: dict[str, Any]) -> tuple[int, int]:
-        w = int(f.get("width") or 0)
-        h = int(f.get("height") or 0)
-        is_portrait = 1 if h >= w else 0
-        # Prefer >= 720px wide without huge 4K downloads
-        in_sweet_spot = 1 if 720 <= max(w, h) <= 1920 else 0
-        return (is_portrait, in_sweet_spot * min(h, 1920))
-
-    mp4s.sort(key=_score, reverse=True)
-    return mp4s[0]["link"]
-
-
-def _search_coverr_video(query: str, api_key: str, used_urls: set[str]) -> str | None:
-    """Search Coverr for a free stock video matching query."""
-    headers = {"Authorization": f"Bearer {api_key}"}
-    params = {
-        "query": query,
-        "urls": "true",
-        "page_size": 10,
-    }
-    try:
-        resp = requests.get(
-            "https://api.coverr.co/videos",
-            headers=headers,
-            params=params,
-            timeout=20,
-        )
-        resp.raise_for_status()
-    except Exception as exc:
-        logger.warning("Coverr search failed for '%s': %s", query, exc)
-        return None
-
-    hits = resp.json().get("hits", [])
-    # Prefer vertical (9:16) non-premium clips first, then any non-premium clip
-    free_hits = [h for h in hits if not h.get("is_premium", False)]
-    free_hits.sort(key=lambda h: 1 if h.get("aspect_ratio") == "9:16" else 0, reverse=True)
-
-    for hit in free_hits:
-        urls = hit.get("urls") or {}
-        url = urls.get("mp4") or urls.get("mp4_download") or urls.get("mp4_preview")
-        if url and url not in used_urls:
-            used_urls.add(url)
-            return url
-    return None
+    for path in candidates:
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size=size)
+            except OSError:
+                continue
+    return ImageFont.load_default(size=size)
 
 
-def _search_pexels_video(query: str, api_key: str, used_urls: set[str]) -> str | None:
-    """Search Pexels for a portrait stock video matching query."""
-    headers = {"Authorization": api_key}
-    params = {
-        "query": query,
-        "orientation": "portrait",
-        "size": "medium",
-        "per_page": 8,
-    }
-    resp = requests.get(
-        "https://api.pexels.com/videos/search",
-        headers=headers,
-        params=params,
-        timeout=20,
+def _render_background(accent_rgb: tuple[int, int, int], out_path: Path) -> None:
+    """Render 1080x1920 dark obsidian canvas with dot grid, radial glow, and horizon line."""
+    base = Image.new("RGBA", (WIDTH, HEIGHT), (5, 7, 13, 255))
+
+    # Soft radial ambient glow behind center stage
+    glow = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    glow_draw = ImageDraw.Draw(glow)
+    r, g, b = accent_rgb
+    glow_draw.ellipse((140, 420, 940, 1220), fill=(r, g, b, 52))
+    glow_draw.ellipse((260, 1180, 820, 1440), fill=(r, g, b, 34))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=110))
+    base = Image.alpha_composite(base, glow)
+
+    # Subtle dot-grid texture
+    grid = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    grid_draw = ImageDraw.Draw(grid)
+    for y in range(24, HEIGHT, 38):
+        for x in range(24, WIDTH, 38):
+            grid_draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=(148, 163, 184, 38))
+
+    # Neon horizon divider separating center stage from bottom terminal
+    grid_draw.line((80, 1300, WIDTH - 80, 1300), fill=(r, g, b, 110), width=2)
+    base = Image.alpha_composite(base, grid)
+    base.convert("RGB").save(out_path, "PNG")
+
+
+def _draw_wrapped_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    pos: tuple[int, int],
+    font: ImageFont.ImageFont,
+    fill: tuple[int, int, int, int],
+    max_chars: int = 26,
+    line_spacing: int = 12,
+) -> int:
+    """Draw wrapped text and return the bottom Y coordinate."""
+    lines = textwrap.wrap(text, width=max_chars) or [text]
+    x, y = pos
+    for line in lines:
+        draw.text((x, y), line, font=font, fill=fill)
+        bbox = draw.textbbox((x, y), line, font=font)
+        y = bbox[3] + line_spacing
+    return y
+
+
+def _render_scene_card(scene: Scene, accent_rgb: tuple[int, int, int], out_path: Path) -> None:
+    """Render transparent 1080x1920 overlay containing the center-stage UI card."""
+    canvas = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+
+    r, g, b = accent_rgb
+    card_x0, card_y0, card_x1, card_y1 = 90, 470, WIDTH - 90, 1190
+
+    # Card drop glow
+    shadow = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    s_draw = ImageDraw.Draw(shadow)
+    s_draw.rounded_rectangle(
+        (card_x0 - 6, card_y0 - 6, card_x1 + 6, card_y1 + 6),
+        radius=34,
+        fill=(r, g, b, 45),
     )
-    resp.raise_for_status()
-    videos = resp.json().get("videos", [])
-    for vid in videos:
-        url = _pick_best_pexels_file(vid.get("video_files", []))
-        if url and url not in used_urls:
-            used_urls.add(url)
-            return url
-    return None
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=28))
+    canvas = Image.alpha_composite(canvas, shadow)
+    draw = ImageDraw.Draw(canvas)
+
+    # Main glassmorphic card body
+    draw.rounded_rectangle(
+        (card_x0, card_y0, card_x1, card_y1),
+        radius=30,
+        fill=(11, 17, 32, 238),
+        outline=(r, g, b, 170),
+        width=2,
+    )
+
+    # Header bar
+    font_tag = _load_font(24, bold=True, mono=True)
+    font_title = _load_font(48, bold=True)
+    font_item = _load_font(34, bold=True)
+    font_mono = _load_font(28, bold=False, mono=True)
+
+    card_type = (scene.card_type or "feature_pills").lower()
+    badge_label = {
+        "hook_badge": "BREAKOUT AI",
+        "workflow_nodes": "WORKFLOW",
+        "code_card": "agent.py",
+        "stat_card": "IMPACT",
+    }.get(card_type, "KEY STACK")
+
+    # Top-left pill badge inside card
+    draw.rounded_rectangle(
+        (card_x0 + 40, card_y0 + 36, card_x0 + 250, card_y0 + 82),
+        radius=14,
+        fill=(r, g, b, 38),
+        outline=(r, g, b, 180),
+        width=2,
+    )
+    draw.text((card_x0 + 62, card_y0 + 46), badge_label, font=font_tag, fill=(r, g, b, 255))
+
+    # Card title
+    next_y = _draw_wrapped_text(
+        draw,
+        scene.card_title,
+        (card_x0 + 40, card_y0 + 114),
+        font_title,
+        (255, 255, 255, 255),
+        max_chars=24,
+        line_spacing=10,
+    )
+    next_y += 24
+
+    items = [it.strip() for it in (scene.card_items or []) if it.strip()][:4]
+    if not items:
+        items = ["Automated discovery", "Fast execution", "Zero boilerplate"]
+
+    if card_type == "workflow_nodes":
+        # Vertical connected node graph
+        for idx, item in enumerate(items):
+            box_y0 = next_y + idx * 126
+            box_y1 = box_y0 + 86
+            if box_y1 > card_y1 - 36:
+                break
+            draw.rounded_rectangle(
+                (card_x0 + 48, box_y0, card_x1 - 48, box_y1),
+                radius=18,
+                fill=(17, 24, 39, 255),
+                outline=(r, g, b, 140),
+                width=2,
+            )
+            draw.ellipse((card_x0 + 74, box_y0 + 31, card_x0 + 98, box_y0 + 55), fill=(r, g, b, 255))
+            draw.text((card_x0 + 118, box_y0 + 24), item[:30], font=font_item, fill=(241, 245, 249, 255))
+            if idx + 1 < len(items) and box_y1 + 40 < card_y1 - 36:
+                mid_x = WIDTH // 2
+                draw.line((mid_x, box_y1, mid_x, box_y1 + 40), fill=(r, g, b, 200), width=3)
+
+    elif card_type == "code_card":
+        # Dark code editor block
+        code_y0 = next_y
+        code_y1 = min(card_y1 - 40, code_y0 + 360)
+        draw.rounded_rectangle(
+            (card_x0 + 40, code_y0, card_x1 - 40, code_y1),
+            radius=18,
+            fill=(5, 8, 16, 255),
+            outline=(51, 65, 85, 200),
+            width=2,
+        )
+        for idx, line in enumerate(items, start=1):
+            ly = code_y0 + 34 + (idx - 1) * 68
+            if ly > code_y1 - 44:
+                break
+            draw.text((card_x0 + 64, ly), f"0{idx}", font=font_mono, fill=(100, 116, 139, 255))
+            draw.text((card_x0 + 124, ly), line[:34], font=font_mono, fill=(226, 232, 240, 255))
+
+    else:
+        # Clean glowing pill rows (hook_badge, feature_pills, stat_card)
+        for idx, item in enumerate(items):
+            pill_y0 = next_y + idx * 108
+            pill_y1 = pill_y0 + 82
+            if pill_y1 > card_y1 - 34:
+                break
+            draw.rounded_rectangle(
+                (card_x0 + 40, pill_y0, card_x1 - 40, pill_y1),
+                radius=20,
+                fill=(18, 26, 46, 255),
+                outline=(71, 85, 105, 180),
+                width=2,
+            )
+            draw.text((card_x0 + 68, pill_y0 + 22), f"›  {item[:30]}", font=font_item, fill=(248, 250, 252, 255))
+
+    canvas.save(out_path, "PNG")
 
 
-def _download_file(url: str, dest: Path) -> None:
-    """Stream-download a video file to disk to keep RAM usage low."""
-    with requests.get(url, stream=True, timeout=60) as resp:
-        resp.raise_for_status()
-        with dest.open("wb") as fh:
-            for chunk in resp.iter_content(chunk_size=1024 * 256):
-                if chunk:
-                    fh.write(chunk)
+def _render_terminal_anchor(
+    completed_cmds: list[str],
+    active_cmd: str,
+    progress_ratio: float,
+    accent_rgb: tuple[int, int, int],
+    out_path: Path,
+) -> None:
+    """Render the persistent macOS terminal card pinned to the bottom 25% of the frame."""
+    canvas = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+
+    tx0, ty0, tx1, ty1 = 80, 1345, WIDTH - 80, 1775
+    r, g, b = accent_rgb
+
+    draw.rounded_rectangle(
+        (tx0, ty0, tx1, ty1),
+        radius=26,
+        fill=(9, 13, 24, 245),
+        outline=(51, 65, 85, 210),
+        width=2,
+    )
+
+    # macOS traffic lights + title
+    draw.ellipse((tx0 + 28, ty0 + 24, tx0 + 44, ty0 + 40), fill=(239, 68, 68, 255))
+    draw.ellipse((tx0 + 56, ty0 + 24, tx0 + 72, ty0 + 40), fill=(245, 158, 11, 255))
+    draw.ellipse((tx0 + 84, ty0 + 24, tx0 + 100, ty0 + 40), fill=(34, 197, 94, 255))
+
+    font_title = _load_font(22, bold=True, mono=True)
+    font_cmd = _load_font(26, bold=False, mono=True)
+    font_status = _load_font(20, bold=True, mono=True)
+
+    draw.text((tx0 + 128, ty0 + 20), "ai-pulse — ~/shorts", font=font_title, fill=(148, 163, 184, 255))
+    draw.line((tx0, ty0 + 62, tx1, ty0 + 62), fill=(30, 41, 59, 255), width=2)
+
+    # Recent completed commands + active command
+    y_cursor = ty0 + 88
+    for cmd in completed_cmds[-3:]:
+        draw.text((tx0 + 30, y_cursor), f"✓ {cmd[:42]}", font=font_cmd, fill=(52, 211, 153, 255))
+        y_cursor += 48
+
+    draw.text((tx0 + 30, y_cursor), f"$ {active_cmd[:42]} ▌", font=font_cmd, fill=(248, 250, 252, 255))
+
+    # Bottom status bar inside terminal
+    bar_y0 = ty1 - 58
+    draw.line((tx0, bar_y0, tx1, bar_y0), fill=(30, 41, 59, 255), width=2)
+    draw.text((tx0 + 30, bar_y0 + 18), "pipeline", font=font_status, fill=(148, 163, 184, 255))
+
+    # Progress track
+    track_x0, track_x1 = tx0 + 160, tx0 + 470
+    draw.rounded_rectangle((track_x0, bar_y0 + 22, track_x1, bar_y0 + 36), radius=7, fill=(30, 41, 59, 255))
+    fill_x1 = int(track_x0 + (track_x1 - track_x0) * max(0.1, min(1.0, progress_ratio)))
+    draw.rounded_rectangle((track_x0, bar_y0 + 22, fill_x1, bar_y0 + 36), radius=7, fill=(r, g, b, 255))
+
+    draw.text((tx1 - 240, bar_y0 + 18), ">> auto-render", font=font_status, fill=(r, g, b, 255))
+    canvas.save(out_path, "PNG")
 
 
-def _normalize_clip(raw_clip: Path, out_clip: Path, duration: float) -> None:
-    """Loop/trim and scale/crop a clip to 1080x1920 30fps without audio."""
+def _compose_scene_clip(
+    bg_path: Path,
+    card_path: Path,
+    term_path: Path,
+    out_clip: Path,
+    duration: float,
+) -> None:
+    """Composite background + animated UI card + persistent terminal into a 1080x1920 30fps clip."""
+    filter_complex = (
+        "[1:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1[card];"
+        "[0:v][card]overlay=x=0:y='max(0,36*(1-t/0.28))'[stage];"
+        "[stage][2:v]overlay=x=0:y=0,fps=30,format=yuv420p[out]"
+    )
     cmd = [
         "ffmpeg",
         "-y",
-        "-stream_loop",
-        "-1",
-        "-i",
-        str(raw_clip),
+        "-loop",
+        "1",
         "-t",
         f"{duration:.3f}",
+        "-i",
+        str(bg_path),
+        "-loop",
+        "1",
+        "-t",
+        f"{duration:.3f}",
+        "-i",
+        str(card_path),
+        "-loop",
+        "1",
+        "-t",
+        f"{duration:.3f}",
+        "-i",
+        str(term_path),
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "[out]",
         "-an",
-        "-vf",
-        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1",
         "-c:v",
         "libx264",
         "-preset",
         "veryfast",
         "-crf",
-        "23",
+        "22",
         "-pix_fmt",
         "yuv420p",
         str(out_clip),
@@ -149,7 +340,7 @@ def assemble_video_from_clips(
     output_path: Path,
     work_dir: Path,
 ) -> Path:
-    """Concatenate normalized clips, mux audio, and burn in .ass captions via ffmpeg."""
+    """Concatenate scene clips, mux audio, and burn in .ass captions via ffmpeg."""
     concat_file = work_dir / "video_concat.txt"
     concat_file.write_text(
         "\n".join(f"file '{p.name}'" for p in clip_paths) + "\n",
@@ -180,7 +371,6 @@ def assemble_video_from_clips(
     output_path = output_path.resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Run with cwd=work_dir so ass=<filename> avoids Windows drive-letter colon escaping
     subprocess.run(
         [
             "ffmpeg",
@@ -196,7 +386,7 @@ def assemble_video_from_clips(
             "-preset",
             "medium",
             "-crf",
-            "22",
+            "21",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -213,66 +403,8 @@ def assemble_video_from_clips(
         capture_output=True,
         text=True,
     )
-    logger.info("Rendered final video to %s", output_path)
+    logger.info("Rendered final motion-graphics video to %s", output_path)
     return output_path
-
-
-def _generate_procedural_clip(out_clip: Path, duration: float, scene_idx: int) -> None:
-    """Generate an animated dark-tech 1080x1920 background clip via ffmpeg (no API key needed)."""
-    c0, c1, c2, c3 = SCENE_PALETTES[(scene_idx - 1) % len(SCENE_PALETTES)]
-    grad_src = (
-        f"gradients=s=540x960:r=30:d={duration:.3f}:speed=0.05:"
-        f"c0={c0}:c1={c1}:c2={c2}:c3={c3}"
-    )
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-f",
-        "lavfi",
-        "-i",
-        grad_src,
-        "-t",
-        f"{duration:.3f}",
-        "-an",
-        "-vf",
-        "scale=1080:1920:flags=bilinear,drawgrid=w=120:h=120:t=1:c=white@0.05,setsar=1",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "23",
-        "-pix_fmt",
-        "yuv420p",
-        str(out_clip),
-    ]
-    try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
-    except subprocess.CalledProcessError:
-        # Fallback for older FFmpeg builds without the gradients filter
-        fallback_cmd = [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c={c0}:s=1080x1920:r=30:d={duration:.3f}",
-            "-t",
-            f"{duration:.3f}",
-            "-an",
-            "-vf",
-            "drawgrid=w=120:h=120:t=1:c=white@0.06,setsar=1",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-pix_fmt",
-            "yuv420p",
-            str(out_clip),
-        ]
-        subprocess.run(fallback_cmd, check=True, capture_output=True, text=True)
 
 
 def build_video(
@@ -281,39 +413,36 @@ def build_video(
     output_path: Path,
     work_dir: Path,
 ) -> Path:
-    """Fetch Coverr/Pexels clips (or generate procedural backgrounds) and render final MP4."""
-    coverr_key = os.getenv("COVERR_API_KEY", "").strip()
-    pexels_key = os.getenv("PEXELS_API_KEY", "").strip()
-    if not (coverr_key or pexels_key):
-        logger.info("No COVERR_API_KEY or PEXELS_API_KEY set; using procedural animated FFmpeg backgrounds.")
-
+    """Render dark-tech motion-graphics scenes with UI cards, terminal anchor, and captions."""
     work_dir.mkdir(parents=True, exist_ok=True)
-    used_urls: set[str] = set()
     normalized_clips: list[Path] = []
+    completed_cmds: list[str] = []
+    total_scenes = len(script.scenes)
 
     for idx, (scene, duration) in enumerate(
         zip(script.scenes, audio_result.scene_durations), start=1
     ):
+        accent_key = (scene.accent or "cyan").lower()
+        accent_rgb = ACCENT_COLORS.get(accent_key, ACCENT_COLORS["cyan"])
+
+        bg_path = work_dir / f"bg_{idx:02d}.png"
+        card_path = work_dir / f"card_{idx:02d}.png"
+        term_path = work_dir / f"term_{idx:02d}.png"
         norm_clip = work_dir / f"norm_scene_{idx:02d}.mp4"
-        url = None
 
-        for q in [scene.pexels_query, *FALLBACK_QUERIES]:
-            if coverr_key and not url:
-                url = _search_coverr_video(q, coverr_key, used_urls)
-            if pexels_key and not url:
-                url = _search_pexels_video(q, pexels_key, used_urls)
-            if url:
-                break
+        _render_background(accent_rgb, bg_path)
+        _render_scene_card(scene, accent_rgb, card_path)
+        _render_terminal_anchor(
+            completed_cmds=completed_cmds,
+            active_cmd=scene.terminal_cmd or f"step-{idx} --run",
+            progress_ratio=idx / max(total_scenes, 1),
+            accent_rgb=accent_rgb,
+            out_path=term_path,
+        )
 
-        if url:
-            raw_clip = work_dir / f"raw_scene_{idx:02d}.mp4"
-            logger.info("Scene %d (%.2fs): downloading '%s'", idx, duration, scene.pexels_query)
-            _download_file(url, raw_clip)
-            _normalize_clip(raw_clip, norm_clip, duration)
-        else:
-            logger.info("Scene %d (%.2fs): generating procedural background", idx, duration)
-            _generate_procedural_clip(norm_clip, duration, idx)
-
+        logger.info("Scene %d/%d (%.2fs): compositing '%s'", idx, total_scenes, duration, scene.card_title)
+        _compose_scene_clip(bg_path, card_path, term_path, norm_clip, duration)
         normalized_clips.append(norm_clip)
+        completed_cmds.append(scene.terminal_cmd or f"step-{idx} --done")
 
     return assemble_video_from_clips(normalized_clips, audio_result, output_path, work_dir)

@@ -92,9 +92,9 @@ def _escape_ass_text(text: str) -> str:
 def _build_ass_from_words(
     words: list[tuple[str, float, float]],
     ass_path: Path,
-    chunk_size: int = 3,
+    chunk_size: int = 2,
 ) -> None:
-    """Write a 1080x1920 ASS subtitle file with active-word highlighting."""
+    """Write a 1080x1920 ASS subtitle file in upper-third Reel style (white active, muted gray inactive)."""
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -104,7 +104,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,74,&H00FFFFFF,&H0000D7FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,360,1
+Style: Default,Arial,78,&H0080726B,&H00FFFFFF,&H00000000,&H60000000,-1,0,0,0,100,100,0,0,1,0,2,8,80,80,220,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -124,11 +124,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             parts: list[str] = []
             for j, (w_text, _, _) in enumerate(chunk):
-                safe = _escape_ass_text(w_text.upper())
+                safe = _escape_ass_text(w_text)
                 if j == active_idx:
-                    parts.append(r"{\c&H0000D7FF&}" + safe + r"{\c&H00FFFFFF&}")
+                    parts.append(r"{\c&H00FFFFFF&}" + safe + r"{\c&H0080726B&}")
                 else:
-                    parts.append(safe)
+                    parts.append(r"{\c&H0080726B&}" + safe)
 
             line_text = " ".join(parts)
             events.append(

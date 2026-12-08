@@ -1,14 +1,14 @@
-"""Smoke tests for history deduplication and local audio/caption/ffmpeg rendering."""
+"""Smoke tests for history deduplication and Reel-style motion-graphics rendering."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 from src.audio_gen import AudioResult, _build_ass_from_words
 from src.history import is_topic_covered, load_history, save_history
-from src.video_gen import _generate_procedural_clip, _search_coverr_video, assemble_video_from_clips
+from src.script_gen import Scene, VideoScript
+from src.video_gen import build_video
 
 
 def test_history_deduplication(tmp_path: Path) -> None:
@@ -32,8 +32,8 @@ def test_history_deduplication(tmp_path: Path) -> None:
     assert is_topic_covered("New Quantum Chip Breakthrough", ["xyz999"], loaded) is False
 
 
-def test_ass_captions_and_ffmpeg_render_smoke(tmp_path: Path) -> None:
-    """Verify 1080x1920 clip normalization, concat, audio mux, and ASS subtitle burn-in."""
+def test_motion_graphics_and_ass_render_smoke(tmp_path: Path) -> None:
+    """Verify dot-grid canvas, UI card types, persistent terminal, and upper-third ASS captions."""
     work_dir = tmp_path / "work"
     work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -45,7 +45,7 @@ def test_ass_captions_and_ffmpeg_render_smoke(tmp_path: Path) -> None:
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=440:duration=4",
+            "sine=frequency=440:duration=6",
             "-c:a",
             "libmp3lame",
             str(narration_path),
@@ -56,63 +56,72 @@ def test_ass_captions_and_ffmpeg_render_smoke(tmp_path: Path) -> None:
     )
 
     words = [
-        ("AI", 0.0, 0.5),
-        ("agents", 0.5, 1.0),
-        ("are", 1.0, 1.4),
-        ("changing", 1.4, 2.0),
-        ("software", 2.0, 2.7),
-        ("forever.", 2.7, 3.8),
+        ("Stop", 0.0, 0.4),
+        ("coding", 0.4, 0.9),
+        ("without", 0.9, 1.4),
+        ("these", 1.4, 1.9),
+        ("three", 1.9, 2.5),
+        ("AI", 2.5, 3.0),
+        ("agent", 3.0, 3.8),
+        ("tools.", 3.8, 5.5),
     ]
     ass_path = work_dir / "captions.ass"
     _build_ass_from_words(words, ass_path)
     assert ass_path.exists()
 
-    scene_durations = [2.0, 2.0]
+    script = VideoScript(
+        title="3 AI Agent Tools #Shorts",
+        description="Smoke test description",
+        tags=["ai", "shorts"],
+        hook="Stop coding without these three AI agent tools.",
+        scenes=[
+            Scene(
+                scene_number=1,
+                narration="Stop coding without these three AI agent tools.",
+                card_type="hook_badge",
+                card_title="3 Must-Have AI Tools",
+                card_items=["Context7 MCP", "Workflow Nodes", "Auto-Verify"],
+                terminal_cmd="npx context7@latest init",
+                accent="cyan",
+            ),
+            Scene(
+                scene_number=2,
+                narration="First, wire up live docs.",
+                card_type="workflow_nodes",
+                card_title="Live Docs Pipeline",
+                card_items=["Fetch latest API", "Inject context", "Zero hallucinations"],
+                terminal_cmd="mcp connect upstash/context7",
+                accent="emerald",
+            ),
+            Scene(
+                scene_number=3,
+                narration="Then run automated checks.",
+                card_type="code_card",
+                card_title="Agent Verification",
+                card_items=["agent = Runner(tools)", "res = agent.verify()", "assert res.passed"],
+                terminal_cmd="pytest -q --verify",
+                accent="violet",
+            ),
+            Scene(
+                scene_number=4,
+                narration="Subscribe for daily AI workflows.",
+                card_type="feature_pills",
+                card_title="Daily AI Pulse",
+                card_items=["Breakout tools", "60s explainers"],
+                terminal_cmd="git push origin main",
+                accent="coral",
+            ),
+        ],
+    )
+
     audio_result = AudioResult(
         narration_path=narration_path,
         ass_path=ass_path,
-        scene_durations=scene_durations,
-        total_duration=4.0,
+        scene_durations=[1.5, 1.5, 1.5, 1.5],
+        total_duration=6.0,
     )
 
-    norm_clips: list[Path] = []
-    for idx, dur in enumerate(scene_durations, start=1):
-        norm = work_dir / f"norm_{idx}.mp4"
-        _generate_procedural_clip(norm, dur, idx)
-        norm_clips.append(norm)
-
     output_mp4 = tmp_path / "output.mp4"
-    rendered = assemble_video_from_clips(norm_clips, audio_result, output_mp4, work_dir)
+    rendered = build_video(script, audio_result, output_mp4, work_dir)
     assert rendered.exists()
-    assert rendered.stat().st_size > 10_000
-
-
-def test_coverr_search_prefers_free_vertical() -> None:
-    mock_resp = MagicMock()
-    mock_resp.json.return_value = {
-        "hits": [
-            {
-                "id": "prem",
-                "is_premium": True,
-                "aspect_ratio": "9:16",
-                "urls": {"mp4": "https://example.com/premium.mp4"},
-            },
-            {
-                "id": "landscape",
-                "is_premium": False,
-                "aspect_ratio": "16:9",
-                "urls": {"mp4": "https://example.com/landscape.mp4"},
-            },
-            {
-                "id": "vertical",
-                "is_premium": False,
-                "aspect_ratio": "9:16",
-                "urls": {"mp4": "https://example.com/vertical.mp4"},
-            },
-        ]
-    }
-    mock_resp.raise_for_status.return_value = None
-
-    with patch("src.video_gen.requests.get", return_value=mock_resp):
-        url = _search_coverr_video("ai technology", "test-key", set())
-        assert url == "https://example.com/vertical.mp4"
+    assert rendered.stat().st_size > 20_000
