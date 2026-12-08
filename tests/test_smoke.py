@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from src.audio_gen import AudioResult, _build_ass_from_words
+from src.gemini_client import generate_structured
 from src.history import is_topic_covered, load_history, save_history
 from src.script_gen import Scene, VideoScript
 from src.video_gen import build_video
@@ -125,3 +127,25 @@ def test_motion_graphics_and_ass_render_smoke(tmp_path: Path) -> None:
     rendered = build_video(script, audio_result, output_mp4, work_dir)
     assert rendered.exists()
     assert rendered.stat().st_size > 20_000
+
+
+def test_freellmapi_structured_json(monkeypatch) -> None:
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "freellmapi-test-key")
+    monkeypatch.setenv("FREELLMAPI_BASE_URL", "https://example.com/v1")
+
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.return_value = None
+    mock_resp.json.return_value = {
+        "choices": [
+            {
+                "message": {
+                    "content": '```json\n{"scene_number": 1, "narration": "Hello AI", "card_title": "Test", "card_items": ["One"], "terminal_cmd": "run", "accent": "coral"}\n```'
+                }
+            }
+        ]
+    }
+
+    with patch("src.gemini_client.requests.post", return_value=mock_resp) as post_mock:
+        scene = generate_structured("test prompt", Scene)
+        assert scene.narration == "Hello AI"
+        assert post_mock.call_args.kwargs["headers"]["Authorization"] == "Bearer freellmapi-test-key"
