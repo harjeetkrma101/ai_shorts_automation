@@ -10,7 +10,6 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from src.animated_shorts_gen import build_animated_short
 from src.audio_gen import generate_audio_and_captions
 from src.history import load_history, save_history
 from src.script_gen import generate_script
@@ -25,27 +24,19 @@ logging.basicConfig(
 logger = logging.getLogger("ai_shorts_pipeline")
 
 
-def run_pipeline(
-    dry_run: bool = False,
-    output_path: Path = Path("output.mp4"),
-    engine: str = "animated-shorts",
-) -> None:
+def run_pipeline(dry_run: bool = False, output_path: Path = Path("output.mp4")) -> None:
     """Execute the end-to-end Shorts generation and upload pipeline."""
     load_dotenv()
     history_path = Path("history.json")
 
-    logger.info("Starting AI Shorts pipeline (engine=%s, dry_run=%s)...", engine, dry_run)
+    logger.info("Starting AI Shorts pipeline (dry_run=%s)...", dry_run)
     selected_topic = select_breakout_topic(history_path)
+    script = generate_script(selected_topic, history_path)
 
-    if engine == "animated-shorts":
-        script = build_animated_short(selected_topic, output_path)
-        final_video = output_path
-    else:
-        script = generate_script(selected_topic, history_path)
-        with tempfile.TemporaryDirectory(prefix="ai_shorts_") as tmp_dir:
-            work_dir = Path(tmp_dir)
-            audio_result = generate_audio_and_captions(script, work_dir)
-            final_video = build_video(script, audio_result, output_path, work_dir)
+    with tempfile.TemporaryDirectory(prefix="ai_shorts_") as tmp_dir:
+        work_dir = Path(tmp_dir)
+        audio_result = generate_audio_and_captions(script, work_dir)
+        final_video = build_video(script, audio_result, output_path, work_dir)
 
     if dry_run:
         logger.info(
@@ -85,14 +76,8 @@ def main() -> None:
         default=Path("output.mp4"),
         help="Destination path for the rendered MP4 (default: output.mp4).",
     )
-    parser.add_argument(
-        "--engine",
-        choices=["animated-shorts", "classic"],
-        default="animated-shorts",
-        help="Video generation engine (default: animated-shorts).",
-    )
     args = parser.parse_args()
-    run_pipeline(dry_run=args.dry_run, output_path=args.output, engine=args.engine)
+    run_pipeline(dry_run=args.dry_run, output_path=args.output)
 
 
 if __name__ == "__main__":

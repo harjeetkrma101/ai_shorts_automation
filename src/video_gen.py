@@ -222,19 +222,6 @@ def _render_card_layers(
             radius=20,
             fill=(*DARK_INK, 255),
         )
-    elif card_type == "hook_badge":
-        # Tilted terracotta selection-box stamp with 4 corner handles (editorial signature)
-        stamp_w, stamp_h = 330, 74
-        stamp_img = Image.new("RGBA", (stamp_w + 20, stamp_h + 20), (0, 0, 0, 0))
-        st_draw = ImageDraw.Draw(stamp_img)
-        bx0, by0, bx1, by1 = 10, 10, stamp_w + 10, stamp_h + 10
-        st_draw.rectangle((bx0, by0, bx1, by1), fill=(255, 245, 240, 245), outline=(*TERRACOTTA, 255), width=3)
-        for hx, hy in [(bx0, by0), (bx1, by0), (bx0, by1), (bx1, by1)]:
-            st_draw.rectangle((hx - 5, hy - 5, hx + 5, hy + 5), fill=(*TERRACOTTA, 255))
-        st_draw.text((bx0 + 24, by0 + 20), "WHY IT MATTERS", font=_load_font(28, bold=True, mono=True), fill=(*TERRACOTTA, 255))
-        rotated = stamp_img.rotate(2.8, resample=Image.Resampling.BICUBIC, expand=True)
-        base_canvas.alpha_composite(rotated, (card_x1 - rotated.width - 36, card_y0 + 185))
-        next_y = max(next_y, card_y0 + 275)
 
     base_path = work_dir / f"card_base_{scene_idx:02d}.png"
     base_canvas.save(base_path, "PNG")
@@ -245,47 +232,6 @@ def _render_card_layers(
         items = ["Automated discovery", "Fast execution", "Zero boilerplate"]
 
     item_paths: list[Path] = []
-    if card_type == "stat_card":
-        # Layer 1: Curve container + upward trajectory line
-        chart_y0 = next_y
-        chart_y1 = min(card_y1 - 150, chart_y0 + 270)
-        layer0 = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-        c_draw = ImageDraw.Draw(layer0)
-        c_draw.rounded_rectangle(
-            (card_x0 + 44, chart_y0, card_x1 - 44, chart_y1),
-            radius=22,
-            fill=(250, 248, 243, 255),
-            outline=(218, 212, 200, 255),
-            width=2,
-        )
-        pts = [
-            (card_x0 + 90, chart_y1 - 45),
-            (card_x0 + 240, chart_y1 - 75),
-            (card_x0 + 410, chart_y1 - 120),
-            (card_x0 + 590, chart_y1 - 190),
-            (card_x1 - 110, chart_y0 + 48),
-        ]
-        c_draw.line(pts, fill=(*TERRACOTTA, 255), width=6)
-        px, py = pts[-1]
-        c_draw.ellipse((px - 12, py - 12, px + 12, py + 12), fill=(*TERRACOTTA, 255))
-        c_draw.rounded_rectangle((px - 135, py - 52, px - 18, py - 12), radius=12, fill=(*EMERALD, 255))
-        c_draw.text((px - 118, py - 42), "BREAKOUT ↑", font=font_tag, fill=(255, 255, 255, 255))
-        p0 = work_dir / f"card_item_{scene_idx:02d}_00.png"
-        layer0.save(p0, "PNG")
-        item_paths.append(p0)
-
-        # Layer 2: Summary stat pills below the chart
-        for idx, item in enumerate(items[:2]):
-            layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-            l_draw = ImageDraw.Draw(layer)
-            py0 = chart_y1 + 22 + idx * 62
-            if py0 + 50 <= card_y1 - 16:
-                l_draw.text((card_x0 + 54, py0), f"●  {item[:34]}", font=font_item, fill=(*DARK_INK, 255))
-            p_item = work_dir / f"card_item_{scene_idx:02d}_{idx + 1:02d}.png"
-            layer.save(p_item, "PNG")
-            item_paths.append(p_item)
-        return base_path, item_paths
-
     for idx, item in enumerate(items):
         layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
         l_draw = ImageDraw.Draw(layer)
@@ -444,12 +390,7 @@ def _compose_scene_clip(
         )
         prev = nxt
 
-    # Gentle continuous breathing zoom (1.0 -> 1.025) keeps every frame kinetic, never frozen
-    filter_parts.append(
-        f"[{prev}][2:v]overlay=x=0:y=0,fps=30,"
-        f"scale=w='trunc(iw*(1+0.024*sin(PI*t/{duration:.3f}))/2)*2':h=-2:eval=frame,"
-        f"crop={WIDTH}:{HEIGHT},format=yuv420p[out]"
-    )
+    filter_parts.append(f"[{prev}][2:v]overlay=x=0:y=0,fps=30,format=yuv420p[out]")
 
     cmd = [
         "ffmpeg",
@@ -516,26 +457,16 @@ def assemble_video_from_clips(
 
     inputs.extend(["-i", audio_result.narration_path.name])
 
-    # Synthesize subtle warm ambient synth bed (-26dB) behind voiceover for a produced feel
-    total_dur = max(1.0, audio_result.total_duration)
-    audio_filter = (
-        f"aevalsrc='0.06*sin(2*PI*110*t)+0.04*sin(2*PI*165*t)+0.025*sin(2*PI*220*t)':s=44100:d={total_dur:.3f},"
-        "lowpass=f=420,afade=t=in:st=0:d=0.6,afade=t=out:st="
-        f"{max(0.1, total_dur - 0.8):.3f}:d=0.8,volume=0.35[amb];"
-        f"[{audio_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo[vo];"
-        "[vo][amb]amix=inputs=2:duration=first:dropout_transition=2[aout]"
-    )
-
     cmd = [
         "ffmpeg",
         "-y",
         *inputs,
         "-filter_complex",
-        f"{vf_chain};{audio_filter}",
+        vf_chain,
         "-map",
         "[vout]",
         "-map",
-        "[aout]",
+        f"{audio_idx}:a",
         "-c:v",
         "libx264",
         "-preset",

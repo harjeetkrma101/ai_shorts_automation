@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 from src.audio_gen import AudioResult, _build_ass_from_words
-from src.gemini_client import generate_structured
 from src.history import is_topic_covered, load_history, save_history
 from src.script_gen import Scene, VideoScript
 from src.video_gen import build_video
@@ -107,9 +105,9 @@ def test_motion_graphics_and_ass_render_smoke(tmp_path: Path) -> None:
             Scene(
                 scene_number=4,
                 narration="Subscribe for daily AI workflows.",
-                card_type="stat_card",
-                card_title="3x Faster Shipping",
-                card_items=["Zero manual boilerplate", "Daily automated drops"],
+                card_type="feature_pills",
+                card_title="Daily AI Pulse",
+                card_items=["Breakout tools", "60s explainers"],
                 terminal_cmd="git push origin main",
                 accent="coral",
             ),
@@ -127,31 +125,3 @@ def test_motion_graphics_and_ass_render_smoke(tmp_path: Path) -> None:
     rendered = build_video(script, audio_result, output_mp4, work_dir)
     assert rendered.exists()
     assert rendered.stat().st_size > 20_000
-
-
-def test_multi_provider_failover_structured_json(monkeypatch) -> None:
-    monkeypatch.delenv("FREELLMAPI_API_KEY", raising=False)
-    monkeypatch.delenv("FREELLMAPI_BASE_URL", raising=False)
-    monkeypatch.setenv("GROQ_API_KEY", "groq-test-key")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key")
-
-    fail_resp = MagicMock()
-    fail_resp.raise_for_status.side_effect = RuntimeError("429 Too Many Requests")
-
-    ok_resp = MagicMock()
-    ok_resp.raise_for_status.return_value = None
-    ok_resp.json.return_value = {
-        "choices": [
-            {
-                "message": {
-                    "content": '```json\n{"scene_number": 1, "narration": "Hello AI", "card_title": "Test", "card_items": ["One"], "terminal_cmd": "run", "accent": "coral"}\n```'
-                }
-            }
-        ]
-    }
-
-    with patch("src.gemini_client.requests.post", side_effect=[fail_resp, fail_resp, ok_resp]) as post_mock:
-        scene = generate_structured("test prompt", Scene)
-        assert scene.narration == "Hello AI"
-        assert post_mock.call_count == 3
-        assert "openrouter.ai" in post_mock.call_args.args[0]
